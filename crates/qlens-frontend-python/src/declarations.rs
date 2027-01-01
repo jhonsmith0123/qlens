@@ -75,6 +75,12 @@ pub fn resolve_relative_python_import(
     if !is_init_pkg && !pkg_parts.is_empty() {
         pkg_parts.pop();
     }
+    // A relative import that climbs past the top-level package is invalid in
+    // Python. Keep it unresolved instead of treating the tail as an absolute
+    // module path, which would attribute the import to an unrelated module.
+    if dots > pkg_parts.len() && !(current_module.is_empty() && is_init_pkg && dots == 1) {
+        return import_path.to_owned();
+    }
     let pop_more = dots.saturating_sub(1);
     let keep = pkg_parts.len().saturating_sub(pop_more);
     pkg_parts.truncate(keep);
@@ -93,5 +99,42 @@ pub fn qualify_python_class(module_path: &str, class_name: &str) -> String {
         class_name.to_owned()
     } else {
         format!("{module_path}.{class_name}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_relative_python_import;
+
+    #[test]
+    fn relative_imports_resolve_within_the_package() {
+        assert_eq!(
+            resolve_relative_python_import("a.b.c", false, ".hashlib.sha256"),
+            "a.b.hashlib.sha256"
+        );
+        assert_eq!(
+            resolve_relative_python_import("a.b.c", false, "..hashlib.sha256"),
+            "a.hashlib.sha256"
+        );
+        assert_eq!(
+            resolve_relative_python_import("a.b", true, "..hashlib.sha256"),
+            "a.hashlib.sha256"
+        );
+    }
+
+    #[test]
+    fn relative_imports_beyond_the_top_level_stay_unresolved() {
+        assert_eq!(
+            resolve_relative_python_import("a.b.c", false, "...hashlib.sha256"),
+            "...hashlib.sha256"
+        );
+        assert_eq!(
+            resolve_relative_python_import("top", false, ".hashlib.sha256"),
+            ".hashlib.sha256"
+        );
+        assert_eq!(
+            resolve_relative_python_import("a.b", true, "...hashlib.sha256"),
+            "...hashlib.sha256"
+        );
     }
 }
